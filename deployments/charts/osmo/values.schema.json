@@ -21,6 +21,7 @@
         "kaiScheduler": { "$ref": "#/definitions/enabledBlock" }
       }
     },
+    "postgresql": { "type": "object" },
     "nameOverride": { "type": "string" },
     "fullnameOverride": { "type": "string" },
     "global": { "$ref": "#/definitions/global" },

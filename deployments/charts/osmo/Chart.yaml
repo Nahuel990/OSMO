@@ -17,3 +17,9 @@ keywords:
 - physical-ai
 - kubernetes
 icon: https://media.githubusercontent.com/media/NVIDIA/OSMO/main/docs/_static/osmo_favicon.png
+dependencies:
+- name: cluster
+  alias: postgresql
+  version: 0.8.0
+  repository: https://cloudnative-pg.github.io/charts
+  condition: embeddedDependencies.postgresql.enabled

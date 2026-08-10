@@ -272,9 +272,13 @@ require_no_deployment() {
 }
 
 require_clean_osmo_sources() {
-    require_not_contains "$CHARTS_ROOT/osmo/Chart.yaml" "dependencies:"
-    [[ ! -e "$CHARTS_ROOT/osmo/Chart.lock" ]] || fail "osmo must not have a dependency lock"
-    [[ ! -d "$CHARTS_ROOT/osmo/charts" ]] || fail "osmo must not contain packaged dependencies"
+    require_contains "$CHARTS_ROOT/osmo/Chart.yaml" "name: cluster"
+    require_contains "$CHARTS_ROOT/osmo/Chart.yaml" "version: 0.8.0"
+    require_contains "$CHARTS_ROOT/osmo/Chart.yaml" \
+        "condition: embeddedDependencies.postgresql.enabled"
+    [[ -e "$CHARTS_ROOT/osmo/Chart.lock" ]] || fail "osmo must have a dependency lock"
+    [[ -e "$CHARTS_ROOT/osmo/charts/cluster-0.8.0.tgz" ]] || \
+        fail "osmo must package the CloudNativePG cluster dependency"
     [[ ! -e "$CHARTS_ROOT/osmo/templates/postgres.yaml" ]] || \
         fail "osmo must not contain an unimplemented embedded PostgreSQL template"
     [[ ! -e "$CHARTS_ROOT/osmo/templates/redis.yaml" ]] || \
@@ -325,8 +329,6 @@ test_control_umbrella() {
     local rendered="$TEST_DIRECTORY/osmo.yaml"
     mkdir -p "$charts_copy"
     cp -R "$CHARTS_ROOT/osmo" "$charts_copy/osmo"
-    rm -rf "$charts_copy/osmo/charts"
-    rm -f "$charts_copy/osmo/Chart.lock"
 
     if ! helm lint "$charts_copy/osmo" >"$TEST_DIRECTORY/osmo-lint.out" 2>&1; then
         cat "$TEST_DIRECTORY/osmo-lint.out" >&2
@@ -787,6 +789,26 @@ EOF
         "app.kubernetes.io/component: api"
     require_contains "$TEST_DIRECTORY/osmo-api-role-binding.yaml" \
         "app.kubernetes.io/component: api"
+
+    helm_template embedded-osmo "$charts_copy/osmo" \
+        --api-versions postgresql.cnpg.io/v1 \
+        -f "$CHARTS_ROOT/osmo/tests/control-embedded-values.yaml" \
+        >"$TEST_DIRECTORY/osmo-embedded.yaml"
+    require_contains "$TEST_DIRECTORY/osmo-embedded.yaml" \
+        "apiVersion: postgresql.cnpg.io/v1"
+    require_contains "$TEST_DIRECTORY/osmo-embedded.yaml" "kind: Cluster"
+    require_contains "$TEST_DIRECTORY/osmo-embedded.yaml" "instances: 3"
+    require_contains "$TEST_DIRECTORY/osmo-embedded.yaml" "size: 20Gi"
+    require_contains "$TEST_DIRECTORY/osmo-embedded.yaml" "method: any"
+    require_contains "$TEST_DIRECTORY/osmo-embedded.yaml" "number: 1"
+    require_contains "$TEST_DIRECTORY/osmo-embedded.yaml" \
+        "dataDurability: required"
+    require_contains "$TEST_DIRECTORY/osmo-embedded.yaml" "database: osmo"
+    require_contains "$TEST_DIRECTORY/osmo-embedded.yaml" "owner: osmo"
+    require_contains "$TEST_DIRECTORY/osmo-embedded.yaml" \
+        "enableSuperuserAccess: false"
+    require_contains "$TEST_DIRECTORY/osmo-embedded.yaml" "cpu: \"1\""
+    require_contains "$TEST_DIRECTORY/osmo-embedded.yaml" "memory: 2Gi"
 
     resource_document "$rendered" Deployment osmo-agent \
         >"$TEST_DIRECTORY/osmo-agent.yaml"
@@ -1284,15 +1306,13 @@ EOF
     require_contains "$TEST_DIRECTORY/unsupported-compute.out" \
         "compute plane is not implemented"
 
-    if helm_template unsupported-embedded "$charts_copy/osmo" \
-        -f "$charts_copy/osmo/profiles/split-plane-control.yaml" \
-        -f "$CHARTS_ROOT/osmo/tests/control-external-values.yaml" \
-        --set embeddedDependencies.postgresql.enabled=true \
-        >"$TEST_DIRECTORY/unsupported-embedded.out" 2>&1; then
-        fail "expected embeddedDependencies.postgresql.enabled=true to fail"
+    if helm_template missing-cnpg-operator "$charts_copy/osmo" \
+        -f "$CHARTS_ROOT/osmo/tests/control-embedded-values.yaml" \
+        >"$TEST_DIRECTORY/missing-cnpg-operator.out" 2>&1; then
+        fail "expected embedded PostgreSQL without the CloudNativePG API to fail"
     fi
-    require_contains "$TEST_DIRECTORY/unsupported-embedded.out" \
-        "embedded PostgreSQL is not implemented"
+    require_contains "$TEST_DIRECTORY/missing-cnpg-operator.out" \
+        "install a compatible CloudNativePG operator"
 
     if helm_template unsupported-generated-secret "$charts_copy/osmo" \
         -f "$charts_copy/osmo/profiles/split-plane-control.yaml" \
