@@ -69,6 +69,10 @@ secrets:
     existingSecret: osmo-object-storage
   masterEncryptionKey:
     existingSecret: osmo-master-encryption-key
+  oauthClientSecret:
+    existingSecret: osmo-oauth-client
+  oauthCookieSecret:
+    existingSecret: osmo-oauth-cookie
 ```
 
 Install the chart by layering the environment values after the profile:
@@ -94,13 +98,73 @@ may reference a separate Secret. The defaults expect these keys:
 | `secrets.valkey` | `redis-password` | Valkey clients |
 | `secrets.objectStorage` | `object-storage.yaml` | Workflow data, logs, and apps |
 | `secrets.masterEncryptionKey` | `mek.yaml` | OSMO encryption-key configuration |
+| `secrets.defaultAdmin` | `password` | Optional administrator bootstrap |
+| `secrets.oauthClientSecret` | `client_secret` | OAuth2 proxy client authentication |
+| `secrets.oauthCookieSecret` | `cookie_secret` | OAuth2 proxy session-cookie encryption |
 
-The chart only reads operator-owned Secrets. It does not create, mutate, or
-delete them. When PostgreSQL or Valkey uses a private CA, enable TLS in the
-matching `externalDependencies` block and reference the CA Secret there. The
-Valkey `caKey` must hold a complete PEM trust bundle, including the public or
-system roots used by other HTTPS endpoints; OSMO's Python services consume that
-bundle through `SSL_CERT_FILE`. The default Valkey key is `ca-bundle.crt`.
+Each logical credential has its own Secret name and key, so operators can
+co-locate credentials or manage and rotate them independently. The chart only
+reads operator-owned Secrets; the one exception is the explicitly enabled,
+one-time MEK migration described below. It never renders credential values.
+Set the matching `rolloutNonce` to a new non-secret value after an external
+Secret is rotated so the consuming pods restart and read the new value.
+
+When PostgreSQL or Valkey uses a private CA, enable TLS in the matching
+`externalDependencies` block and reference the CA Secret there. The Valkey
+`caKey` must hold a complete PEM trust bundle, including the public or system
+roots used by other HTTPS endpoints; OSMO's Python services consume that bundle
+through `SSL_CERT_FILE`. The default Valkey key is `ca-bundle.crt`.
+
+## Migrating a legacy MEK ConfigMap
+
+The MEK is identity-critical: replacing it without retaining the old key makes
+existing encrypted values unreadable. Before upgrading, back up the legacy
+ConfigMap and database, then configure the target Secret and enable migration
+for one upgrade:
+
+```yaml
+secrets:
+  masterEncryptionKey:
+    existingSecret: osmo-master-encryption-key
+    migration:
+      enabled: true
+      sourceConfigMap:
+        name: mek-config
+        key: mek.yaml
+```
+
+The pre-upgrade hook copies the ConfigMap value byte-for-byte into the target
+Secret. It refuses to overwrite a different target, never generates a
+replacement MEK, and retains the ConfigMap for rollback. Verify the rollout
+and decrypt existing credentials before disabling `migration.enabled`. Keep
+the ConfigMap backup through the rollback window. MEK rotation is a separate
+operation: add the new key, retain every key still referenced by encrypted
+data, update `currentMek`, and change `rolloutNonce` to restart consumers.
+
+## Backend API tokens
+
+PR #1275's backend authentication mounts one directory per credential into the
+API service. Production environments must reference an operator-owned Secret:
+
+```yaml
+services:
+  backendApiTokens:
+    enabled: true
+    credentials:
+    - name: default
+      existingSecret:
+        name: osmo-backend-token-default
+```
+
+Each Secret must contain a 43- or 64-character URL-safe token under `token`.
+During rotation it may also retain the prior value under `previous-token`.
+After an external rotation, change `rolloutNonce` to restart the API service.
+
+For single-cluster development only, `managedSecret` runs a Kubernetes hook
+that creates the token directly in the cluster. The token is not rendered into
+Helm output or stored in release state. Installs generate a missing token;
+upgrades fail if it is missing instead of silently replacing the credential.
+Use `existingSecret` for production and externally managed lifecycles.
 
 ## Exposure
 

@@ -56,7 +56,6 @@ gateway:
         sslCertArn: arn:aws:acm:us-east-1:123456789012:certificate/test
   oauth2Proxy:
     enabled: true
-    useKubernetesSecrets: true
     oidcIssuerUrl: https://issuer.example.com
     clientId: osmo
   authz:
@@ -67,3 +66,9 @@ gateway:
       tlsEnabled: false
   networkPolicies:
     enabled: true
+
+secrets:
+  oauthClientSecret:
+    existingSecret: oauth-client
+  oauthCookieSecret:
+    existingSecret: oauth-cookie

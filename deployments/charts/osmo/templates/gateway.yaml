@@ -263,6 +263,9 @@ spec:
         {{- include "osmo.v1.gateway-component-labels" (dict "component" "oauth2-proxy" "context" .) | nindent 8 }}
         {{- include "osmo.v1.pod-default-labels" (dict "root" . "component" $gw.oauth2Proxy) | nindent 8 }}
       annotations:
+        osmo.nvidia.com/valkey-secret-rollout: {{ .Values.secrets.valkey.rolloutNonce | quote }}
+        osmo.nvidia.com/oauth-client-secret-rollout: {{ .Values.secrets.oauthClientSecret.rolloutNonce | quote }}
+        osmo.nvidia.com/oauth-cookie-secret-rollout: {{ .Values.secrets.oauthCookieSecret.rolloutNonce | quote }}
         {{- include "osmo.v1.extra-annotations" (dict "root" . "component" $gw.oauth2Proxy) | nindent 8 }}
     spec:
       {{- with (include "osmo.v1.node-selector" (dict "root" . "component" $gw.oauth2Proxy)) }}
@@ -280,12 +283,8 @@ spec:
         securityContext:
           {{- toYaml $gw.oauth2Proxy.pod.containerSecurityContext | nindent 10 }}
         args:
-          {{- if $gw.oauth2Proxy.useKubernetesSecrets }}
           - --client-secret-file=/etc/oauth2-proxy/client-secret
           - --cookie-secret-file=/etc/oauth2-proxy/cookie-secret
-          {{- else }}
-          - --config={{ $gw.oauth2Proxy.secretPaths.cookieSecret }}
-          {{- end }}
           - --http-address=0.0.0.0:{{ $gw.oauth2Proxy.httpPort }}
           - --metrics-address=0.0.0.0:{{ $gw.oauth2Proxy.metricsPort }}
           - --reverse-proxy=true
@@ -346,25 +345,30 @@ spec:
         resources:
           {{- toYaml $gw.oauth2Proxy.resources | nindent 10 }}
         volumeMounts:
-          {{- if $gw.oauth2Proxy.useKubernetesSecrets }}
-          - name: oauth2-proxy-secrets
-            mountPath: /etc/oauth2-proxy
+          - name: oauth-client-secret
+            mountPath: /etc/oauth2-proxy/client-secret
+            subPath: client-secret
             readOnly: true
-          {{- end }}
+          - name: oauth-cookie-secret
+            mountPath: /etc/oauth2-proxy/cookie-secret
+            subPath: cookie-secret
+            readOnly: true
           {{- with $gw.oauth2Proxy.volumeMounts }}
             {{- toYaml . | nindent 10 }}
           {{- end }}
       volumes:
-        {{- if $gw.oauth2Proxy.useKubernetesSecrets }}
-        - name: oauth2-proxy-secrets
+        - name: oauth-client-secret
           secret:
-            secretName: {{ $gw.oauth2Proxy.secretName | default "oauth2-proxy-secrets" }}
+            secretName: {{ .Values.secrets.oauthClientSecret.existingSecret }}
             items:
-            - key: {{ $gw.oauth2Proxy.clientSecretKey | default "client_secret" }}
+            - key: {{ .Values.secrets.oauthClientSecret.keys.value }}
               path: client-secret
-            - key: {{ $gw.oauth2Proxy.cookieSecretKey | default "cookie_secret" }}
+        - name: oauth-cookie-secret
+          secret:
+            secretName: {{ .Values.secrets.oauthCookieSecret.existingSecret }}
+            items:
+            - key: {{ .Values.secrets.oauthCookieSecret.keys.value }}
               path: cookie-secret
-        {{- end }}
         {{- with $gw.oauth2Proxy.pod.volumes }}
           {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -441,6 +445,7 @@ spec:
         {{- include "osmo.v1.gateway-component-labels" (dict "component" "authz" "context" .) | nindent 8 }}
         {{- include "osmo.v1.pod-default-labels" (dict "root" . "component" $gw.authz) | nindent 8 }}
       annotations:
+        osmo.nvidia.com/postgresql-secret-rollout: {{ .Values.secrets.postgresql.rolloutNonce | quote }}
         {{- include "osmo.v1.extra-annotations" (dict "root" . "component" $gw.authz) | nindent 8 }}
     spec:
       {{- with (include "osmo.v1.node-selector" (dict "root" . "component" $gw.authz)) }}
@@ -594,6 +599,7 @@ spec:
         {{- include "osmo.v1.pod-default-labels" (dict "root" . "component" $gw.rateLimit) | nindent 8 }}
       annotations:
         checksum/ratelimit-config: {{ $gw.rateLimit.config | toYaml | sha256sum }}
+        osmo.nvidia.com/valkey-secret-rollout: {{ .Values.secrets.valkey.rolloutNonce | quote }}
         {{- include "osmo.v1.extra-annotations" (dict "root" . "component" $gw.rateLimit) | nindent 8 }}
     spec:
       {{- with (include "osmo.v1.node-selector" (dict "root" . "component" $gw.rateLimit)) }}

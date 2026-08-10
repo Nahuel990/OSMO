@@ -72,11 +72,13 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "postgresql": { "$ref": "#/definitions/secretReference" },
-        "valkey": { "$ref": "#/definitions/secretReference" },
-        "objectStorage": { "$ref": "#/definitions/secretReference" },
-        "masterEncryptionKey": { "$ref": "#/definitions/secretReference" },
-        "defaultAdmin": { "$ref": "#/definitions/secretReference" }
+        "postgresql": { "$ref": "#/definitions/passwordSecretReference" },
+        "valkey": { "$ref": "#/definitions/passwordSecretReference" },
+        "objectStorage": { "$ref": "#/definitions/objectStorageSecretReference" },
+        "masterEncryptionKey": { "$ref": "#/definitions/mekSecretReference" },
+        "defaultAdmin": { "$ref": "#/definitions/adminSecretReference" },
+        "oauthClientSecret": { "$ref": "#/definitions/valueSecretReference" },
+        "oauthCookieSecret": { "$ref": "#/definitions/valueSecretReference" }
       }
     },
     "configuration": { "type": "object" },
@@ -84,6 +86,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "backendApiTokens": { "$ref": "#/definitions/backendApiTokens" },
         "api": { "$ref": "#/definitions/serviceComponent" },
         "ui": { "$ref": "#/definitions/serviceComponent" },
         "router": { "$ref": "#/definitions/serviceComponent" },
@@ -209,6 +212,54 @@
         }
       ]
     },
+    "backendApiTokens": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "rolloutNonce": { "type": "string" },
+        "bootstrap": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "image": { "type": "string", "minLength": 1 },
+            "imagePullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] }
+          },
+          "required": ["image", "imagePullPolicy"]
+        },
+        "credentials": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 49,
+                "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+              },
+              "existingSecret": { "$ref": "#/definitions/namedSecretSource" },
+              "managedSecret": { "$ref": "#/definitions/namedSecretSource" },
+              "secretName": { "type": "string", "minLength": 1 }
+            },
+            "required": ["name"],
+            "oneOf": [
+              { "required": ["existingSecret"] },
+              { "required": ["managedSecret"] },
+              { "required": ["secretName"] }
+            ]
+          }
+        }
+      },
+      "required": ["enabled", "rolloutNonce", "bootstrap", "credentials"]
+    },
+    "namedSecretSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "name": { "type": "string", "minLength": 1 } },
+      "required": ["name"]
+    },
     "tlsConnection": {
       "type": "object",
       "additionalProperties": false,
@@ -256,15 +307,106 @@
         }
       }
     },
-    "secretReference": {
+    "passwordSecretReference": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "generate": { "type": "boolean" },
         "existingSecret": { "type": "string" },
-        "keys": { "type": "object" },
+        "rolloutNonce": { "type": "string" },
+        "keys": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "password": { "type": "string", "minLength": 1 } },
+          "required": ["password"]
+        }
+      },
+      "required": ["generate", "existingSecret", "rolloutNonce", "keys"]
+    },
+    "valueSecretReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "generate": { "type": "boolean" },
+        "existingSecret": { "type": "string" },
+        "rolloutNonce": { "type": "string" },
+        "keys": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "value": { "type": "string", "minLength": 1 } },
+          "required": ["value"]
+        }
+      },
+      "required": ["generate", "existingSecret", "rolloutNonce", "keys"]
+    },
+    "objectStorageSecretReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "generate": { "type": "boolean" },
+        "existingSecret": { "type": "string" },
+        "rolloutNonce": { "type": "string" },
+        "keys": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "credentials": { "type": "string", "minLength": 1 } },
+          "required": ["credentials"]
+        }
+      },
+      "required": ["generate", "existingSecret", "rolloutNonce", "keys"]
+    },
+    "adminSecretReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "generate": { "type": "boolean" },
+        "existingSecret": { "type": "string" },
+        "rolloutNonce": { "type": "string" },
+        "username": { "type": "string", "minLength": 1 },
+        "keys": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "password": { "type": "string", "minLength": 1 } },
+          "required": ["password"]
+        }
+      },
+      "required": ["generate", "existingSecret", "rolloutNonce", "username", "keys"]
+    },
+    "mekSecretReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "generate": { "type": "boolean" },
+        "existingSecret": { "type": "string" },
+        "rolloutNonce": { "type": "string" },
         "mountPath": { "type": "string" },
-        "username": { "type": "string" }
-      }
+        "keys": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "config": { "type": "string", "minLength": 1 } },
+          "required": ["config"]
+        },
+        "migration": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "sourceConfigMap": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": { "type": "string" },
+                "key": { "type": "string" }
+              },
+              "required": ["name", "key"]
+            },
+            "image": { "type": "string", "minLength": 1 },
+            "imagePullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] }
+          },
+          "required": ["enabled", "sourceConfigMap", "image", "imagePullPolicy"]
+        }
+      },
+      "required": ["generate", "existingSecret", "rolloutNonce", "mountPath", "keys", "migration"]
     }
   }
 }

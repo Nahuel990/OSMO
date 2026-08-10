@@ -15,6 +15,25 @@
 # SPDX-License-Identifier: Apache-2.0
 {{- if and .Values.planes.control.enabled .Values.services.api.enabled }}
 {{- $name := include "osmo.v1.componentName" (dict "root" . "suffix" "service") }}
+{{- if .Values.services.backendApiTokens.enabled }}
+{{- if not .Values.services.backendApiTokens.credentials }}
+{{- fail "services.backendApiTokens.credentials must not be empty when backend API tokens are enabled" }}
+{{- end }}
+{{- $credentialNames := dict }}
+{{- $secretNames := dict }}
+{{- range .Values.services.backendApiTokens.credentials }}
+{{- $credentialName := required "backend API token credential name is required" .name }}
+{{- if hasKey $credentialNames $credentialName }}
+{{- fail (printf "duplicate backend API token credential name %q" $credentialName) }}
+{{- end }}
+{{- $_ := set $credentialNames $credentialName true }}
+{{- $secretName := include "osmo.v1.backend-api-token-secret-name" . }}
+{{- if hasKey $secretNames $secretName }}
+{{- fail (printf "duplicate backend API token Secret name %q" $secretName) }}
+{{- end }}
+{{- $_ := set $secretNames $secretName true }}
+{{- end }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -32,6 +51,11 @@ spec:
         {{- include "osmo.v1.pod-default-labels" (dict "root" . "component" .Values.services.api) | nindent 8 }}
       annotations:
         {{- include "osmo.v1.extra-annotations" (dict "root" . "component" .Values.services.api) | nindent 8 }}
+        {{- include "osmo.v1.secret-rollout-annotations" . | nindent 8 }}
+        osmo.nvidia.com/default-admin-secret-rollout: {{ .Values.secrets.defaultAdmin.rolloutNonce | quote }}
+        {{- if .Values.services.backendApiTokens.enabled }}
+        osmo.nvidia.com/backend-token-rollout: {{ .Values.services.backendApiTokens.rolloutNonce | quote }}
+        {{- end }}
     spec:
       {{- with .Values.services.api.pod.hostAliases }}
       hostAliases:
@@ -134,6 +158,10 @@ spec:
         - --default_admin_username
         - {{ .Values.secrets.defaultAdmin.username | quote }}
         {{- end }}
+        {{- if .Values.services.backendApiTokens.enabled }}
+        - --backend_token_directory
+        - /etc/osmo/backend-tokens
+        {{- end }}
         {{- include "osmo.v1.configmap-args" . | nindent 8 }}
         {{- range $arg := .Values.services.api.extraArgs }}
         - {{ $arg | quote }}
@@ -162,7 +190,7 @@ spec:
         ports:
         - name: metrics
           containerPort: 9464
-        {{- if or .Values.secrets.masterEncryptionKey.existingSecret .Values.configuration.enabled .Values.services.api.volumeMounts (and .Values.gateway.tls.enabled .Values.gateway.tls.upstreamCerts.service) .Values.externalDependencies.postgresql.tls.enabled .Values.externalDependencies.valkey.tls.enabled }}
+        {{- if or .Values.secrets.masterEncryptionKey.existingSecret .Values.configuration.enabled .Values.services.backendApiTokens.enabled .Values.services.api.volumeMounts (and .Values.gateway.tls.enabled .Values.gateway.tls.upstreamCerts.service) .Values.externalDependencies.postgresql.tls.enabled .Values.externalDependencies.valkey.tls.enabled }}
         volumeMounts:
         {{- end }}
         {{- if .Values.secrets.masterEncryptionKey.existingSecret}}
@@ -171,6 +199,13 @@ spec:
           subPath: mek.yaml
         {{- end }}
         {{- include "osmo.v1.configmap-volume-mounts" . | nindent 8 }}
+        {{- if .Values.services.backendApiTokens.enabled }}
+        {{- range .Values.services.backendApiTokens.credentials }}
+        - name: backend-token-{{ .name }}
+          mountPath: /etc/osmo/backend-tokens/{{ .name }}
+          readOnly: true
+        {{- end }}
+        {{- end }}
         {{- include "osmo.v1.external-ca-volume-mounts" . | nindent 8 }}
         {{- include "osmo.v1.extra-volume-mounts" .Values.services.api | nindent 8 }}
         {{- include "osmo.v1.upstream-tls-volume-mount" (dict "context" . "secretName" .Values.gateway.tls.upstreamCerts.service) | nindent 8 }}
@@ -197,6 +232,13 @@ spec:
         {{- include "osmo.v1.upstream-tls-volume" (dict "context" . "secretName" .Values.gateway.tls.upstreamCerts.service) | nindent 8 }}
         {{- include "osmo.v1.mek-volume" . | nindent 8 }}
         {{- include "osmo.v1.configmap-volumes" . | nindent 8 }}
+        {{- if .Values.services.backendApiTokens.enabled }}
+        {{- range .Values.services.backendApiTokens.credentials }}
+        - name: backend-token-{{ .name }}
+          secret:
+            secretName: {{ include "osmo.v1.backend-api-token-secret-name" . | quote }}
+        {{- end }}
+        {{- end }}
         {{- include "osmo.v1.external-ca-volumes" . | nindent 8 }}
 ---
 

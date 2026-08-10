@@ -138,6 +138,10 @@ test_control_umbrella() {
     require_not_contains "$TEST_DIRECTORY/osmo-package.txt" "osmo/tests/"
     require_not_contains "$TEST_DIRECTORY/osmo-package.txt" "osmo/migrations/"
     require_not_contains "$TEST_DIRECTORY/osmo-package.txt" "/migration-job.yaml"
+    require_contains "$TEST_DIRECTORY/osmo-package.txt" \
+        "osmo/files/migrate-mek-configmap.sh"
+    require_contains "$TEST_DIRECTORY/osmo-package.txt" \
+        "osmo/files/backend-token-bootstrap.sh"
 
     helm_template osmo "$charts_copy/osmo" \
         -f "$charts_copy/osmo/profiles/split-plane-control.yaml" \
@@ -163,6 +167,8 @@ test_control_umbrella() {
     require_contains "$rendered" "name: external-valkey-secret"
     require_contains "$rendered" "secretName: external-object-storage-secret"
     require_contains "$rendered" "secretName: external-master-encryption-key-secret"
+    require_contains "$rendered" "key: object-storage.yaml"
+    require_not_contains "$rendered" "kind: Secret"
     require_contains "$rendered" "https://s3.external.example.com"
     require_contains "$rendered" "nvcr.io/nvidia/osmo/service:6.3.1"
     require_contains "$rendered" "- INFO"
@@ -171,6 +177,102 @@ test_control_umbrella() {
     require_not_contains "$rendered" "vault.hashicorp.com"
     require_not_contains "$rendered" "labels_config:"
     require_not_contains "$rendered" "OSMO_SCHEMA_VERSION"
+
+    helm_template secret-rollout "$charts_copy/osmo" \
+        -f "$charts_copy/osmo/profiles/split-plane-control.yaml" \
+        -f "$CHARTS_ROOT/osmo/tests/control-external-values.yaml" \
+        --set secrets.postgresql.rolloutNonce=postgres-v2 \
+        --set secrets.valkey.rolloutNonce=valkey-v2 \
+        --set secrets.objectStorage.rolloutNonce=storage-v2 \
+        --set secrets.masterEncryptionKey.rolloutNonce=mek-v2 \
+        --set secrets.defaultAdmin.rolloutNonce=admin-v2 \
+        >"$TEST_DIRECTORY/osmo-secret-rollout.yaml"
+    require_occurrences "$TEST_DIRECTORY/osmo-secret-rollout.yaml" \
+        'osmo.nvidia.com/postgresql-secret-rollout: "postgres-v2"' 6
+    require_occurrences "$TEST_DIRECTORY/osmo-secret-rollout.yaml" \
+        'osmo.nvidia.com/valkey-secret-rollout: "valkey-v2"' 6
+    require_occurrences "$TEST_DIRECTORY/osmo-secret-rollout.yaml" \
+        'osmo.nvidia.com/object-storage-secret-rollout: "storage-v2"' 6
+    require_occurrences "$TEST_DIRECTORY/osmo-secret-rollout.yaml" \
+        'osmo.nvidia.com/mek-secret-rollout: "mek-v2"' 6
+    require_occurrences "$TEST_DIRECTORY/osmo-secret-rollout.yaml" \
+        'osmo.nvidia.com/default-admin-secret-rollout: "admin-v2"' 1
+
+    helm_template mek-migration "$charts_copy/osmo" \
+        -f "$charts_copy/osmo/profiles/split-plane-control.yaml" \
+        -f "$CHARTS_ROOT/osmo/tests/control-external-values.yaml" \
+        --set secrets.masterEncryptionKey.migration.enabled=true \
+        >"$TEST_DIRECTORY/osmo-mek-migration.yaml"
+    require_contains "$TEST_DIRECTORY/osmo-mek-migration.yaml" \
+        "name: mek-migration-osmo-mek-migration"
+    require_contains "$TEST_DIRECTORY/osmo-mek-migration.yaml" \
+        "resourceNames: [\"external-master-encryption-key-secret\"]"
+    require_contains "$TEST_DIRECTORY/osmo-mek-migration.yaml" \
+        "resourceNames: [\"mek-config\"]"
+    require_contains "$TEST_DIRECTORY/osmo-mek-migration.yaml" \
+        "--source-configmap"
+    require_contains "$TEST_DIRECTORY/osmo-mek-migration.yaml" \
+        "--target-secret"
+    require_not_contains "$TEST_DIRECTORY/osmo-mek-migration.yaml" \
+        "kind: Secret"
+    bash -n "$CHARTS_ROOT/osmo/files/migrate-mek-configmap.sh"
+    bash "$CHARTS_ROOT/osmo/tests/mek-migration-tests.sh"
+
+    helm_template backend-token-existing "$charts_copy/osmo" \
+        -f "$charts_copy/osmo/profiles/split-plane-control.yaml" \
+        -f "$CHARTS_ROOT/osmo/tests/control-external-values.yaml" \
+        --set services.backendApiTokens.enabled=true \
+        --set services.backendApiTokens.rolloutNonce=backend-v2 \
+        --set services.backendApiTokens.credentials[0].name=default \
+        --set services.backendApiTokens.credentials[0].existingSecret.name=backend-token \
+        >"$TEST_DIRECTORY/osmo-backend-token-existing.yaml"
+    resource_document "$TEST_DIRECTORY/osmo-backend-token-existing.yaml" Deployment \
+        backend-token-existing-osmo-service \
+        >"$TEST_DIRECTORY/osmo-backend-token-api.yaml"
+    require_contains "$TEST_DIRECTORY/osmo-backend-token-api.yaml" \
+        "--backend_token_directory"
+    require_contains "$TEST_DIRECTORY/osmo-backend-token-api.yaml" \
+        "/etc/osmo/backend-tokens/default"
+    require_contains "$TEST_DIRECTORY/osmo-backend-token-api.yaml" \
+        'secretName: "backend-token"'
+    require_contains "$TEST_DIRECTORY/osmo-backend-token-api.yaml" \
+        'osmo.nvidia.com/backend-token-rollout: "backend-v2"'
+    require_not_contains "$TEST_DIRECTORY/osmo-backend-token-existing.yaml" \
+        "backend-token-bootstrap"
+
+    helm_template backend-token-managed "$charts_copy/osmo" \
+        --is-upgrade \
+        -f "$charts_copy/osmo/profiles/split-plane-control.yaml" \
+        -f "$CHARTS_ROOT/osmo/tests/control-external-values.yaml" \
+        --set services.backendApiTokens.enabled=true \
+        --set services.backendApiTokens.credentials[0].name=development \
+        --set services.backendApiTokens.credentials[0].managedSecret.name=backend-token-dev \
+        >"$TEST_DIRECTORY/osmo-backend-token-managed.yaml"
+    require_contains "$TEST_DIRECTORY/osmo-backend-token-managed.yaml" \
+        "name: backend-token-managed-osmo-backend-token-bootstrap"
+    require_contains "$TEST_DIRECTORY/osmo-backend-token-managed.yaml" \
+        'image: "alpine/kubectl:1.33.4"'
+    require_contains "$TEST_DIRECTORY/osmo-backend-token-managed.yaml" \
+        "--fail-if-missing"
+    require_contains "$TEST_DIRECTORY/osmo-backend-token-managed.yaml" \
+        "--from-file=token=/dev/stdin"
+    require_not_contains "$TEST_DIRECTORY/osmo-backend-token-managed.yaml" \
+        "kind: Secret"
+
+    if helm_template conflicting-backend-token-source "$charts_copy/osmo" \
+        -f "$charts_copy/osmo/profiles/split-plane-control.yaml" \
+        -f "$CHARTS_ROOT/osmo/tests/control-external-values.yaml" \
+        --set services.backendApiTokens.enabled=true \
+        --set services.backendApiTokens.credentials[0].name=default \
+        --set services.backendApiTokens.credentials[0].existingSecret.name=one \
+        --set services.backendApiTokens.credentials[0].managedSecret.name=two \
+        >"$TEST_DIRECTORY/conflicting-backend-token-source.out" 2>&1; then
+        fail "expected conflicting backend token sources to fail"
+    fi
+    require_contains "$TEST_DIRECTORY/conflicting-backend-token-source.out" \
+        "'oneOf' failed"
+    bash -n "$CHARTS_ROOT/osmo/files/backend-token-bootstrap.sh"
+    bash "$CHARTS_ROOT/osmo/tests/backend-token-bootstrap-tests.sh"
 
     resource_document "$rendered" Deployment osmo-agent \
         >"$TEST_DIRECTORY/osmo-agent.yaml"
@@ -251,6 +353,18 @@ test_control_umbrella() {
         "name: OAUTH2_PROXY_REDIS_PASSWORD"
     require_contains "$TEST_DIRECTORY/osmo-review-oauth2-proxy.yaml" \
         "key: redis-password"
+    require_contains "$TEST_DIRECTORY/osmo-review-oauth2-proxy.yaml" \
+        "secretName: oauth-client"
+    require_contains "$TEST_DIRECTORY/osmo-review-oauth2-proxy.yaml" \
+        "secretName: oauth-cookie"
+    require_contains "$TEST_DIRECTORY/osmo-review-oauth2-proxy.yaml" \
+        "key: client_secret"
+    require_contains "$TEST_DIRECTORY/osmo-review-oauth2-proxy.yaml" \
+        "key: cookie_secret"
+    require_contains "$TEST_DIRECTORY/osmo-review-oauth2-proxy.yaml" \
+        "mountPath: /etc/oauth2-proxy/client-secret"
+    require_contains "$TEST_DIRECTORY/osmo-review-oauth2-proxy.yaml" \
+        "mountPath: /etc/oauth2-proxy/cookie-secret"
     resource_document "$TEST_DIRECTORY/osmo-review.yaml" Deployment \
         review-release-osmo-gateway-ratelimit \
         >"$TEST_DIRECTORY/osmo-review-ratelimit.yaml"
@@ -383,6 +497,47 @@ test_control_umbrella() {
     fi
     require_contains "$TEST_DIRECTORY/unsupported-generated-secret.out" \
         "generated Secrets are not implemented"
+
+    if helm_template unsupported-generated-oauth-secret "$charts_copy/osmo" \
+        -f "$charts_copy/osmo/profiles/split-plane-control.yaml" \
+        -f "$CHARTS_ROOT/osmo/tests/control-external-values.yaml" \
+        --set secrets.oauthClientSecret.generate=true \
+        >"$TEST_DIRECTORY/unsupported-generated-oauth-secret.out" 2>&1; then
+        fail "expected secrets.oauthClientSecret.generate=true to fail"
+    fi
+    require_contains "$TEST_DIRECTORY/unsupported-generated-oauth-secret.out" \
+        "generated Secrets are not implemented"
+
+    if helm_template missing-oauth-client-secret "$charts_copy/osmo" \
+        -f "$charts_copy/osmo/profiles/split-plane-control.yaml" \
+        -f "$CHARTS_ROOT/osmo/tests/control-external-values.yaml" \
+        --set gateway.oauth2Proxy.enabled=true \
+        >"$TEST_DIRECTORY/missing-oauth-client-secret.out" 2>&1; then
+        fail "expected an enabled OAuth2 proxy without credential Secrets to fail"
+    fi
+    require_contains "$TEST_DIRECTORY/missing-oauth-client-secret.out" \
+        "secrets.oauthClientSecret.existingSecret is required when the OAuth2 proxy is enabled"
+
+    if helm_template legacy-oauth-secret-values "$charts_copy/osmo" \
+        -f "$charts_copy/osmo/profiles/split-plane-control.yaml" \
+        -f "$CHARTS_ROOT/osmo/tests/control-external-values.yaml" \
+        --set gateway.oauth2Proxy.secretName=legacy-oauth \
+        >"$TEST_DIRECTORY/legacy-oauth-secret-values.out" 2>&1; then
+        fail "expected legacy OAuth Secret values to fail"
+    fi
+    require_contains "$TEST_DIRECTORY/legacy-oauth-secret-values.out" \
+        "gateway.oauth2Proxy legacy Secret values are not supported"
+
+    if helm_template untyped-postgresql-secret "$charts_copy/osmo" \
+        -f "$charts_copy/osmo/profiles/split-plane-control.yaml" \
+        -f "$CHARTS_ROOT/osmo/tests/control-external-values.yaml" \
+        --set-string secrets.postgresql.inlinePassword=do-not-render \
+        >"$TEST_DIRECTORY/untyped-postgresql-secret.out" 2>&1; then
+        fail "expected an inline PostgreSQL password field to fail schema validation"
+    fi
+    require_contains "$TEST_DIRECTORY/untyped-postgresql-secret.out" \
+        "additional properties 'inlinePassword' not allowed"
+    require_not_contains "$TEST_DIRECTORY/untyped-postgresql-secret.out" "do-not-render"
 
     if helm_template unsupported-legacy-values "$charts_copy/osmo" \
         -f "$charts_copy/osmo/profiles/split-plane-control.yaml" \

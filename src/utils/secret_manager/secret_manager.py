@@ -17,12 +17,13 @@ SPDX-License-Identifier: Apache-2.0
 """
 
 import base64
+import binascii
 import os
-from typing import Callable, Dict, Tuple
 import uuid
+from typing import Callable, Dict, Tuple
 
 from jwcrypto import jwk, jwe # type: ignore
-from jwcrypto.common import json_encode # type: ignore
+from jwcrypto.common import base64url_decode, json_encode # type: ignore
 import yaml
 
 from src.lib.utils import osmo_errors
@@ -82,12 +83,68 @@ class SecretManager:
         if not os.path.isfile(mek_file):
             raise osmo_errors.OSMOError(f'MEK file {mek_file} does not exist.')
         with open(mek_file, 'r', encoding='utf-8') as fp:
-            meks = yaml.safe_load(fp)
+            try:
+                mek_config = yaml.safe_load(fp)
+            except yaml.YAMLError as exc:
+                raise osmo_errors.OSMOError(
+                    f'MEK file {mek_file} is not valid YAML.') from exc
 
-        self.current_mek_id = meks['currentMek']
-        for kid, jwk_encoded in meks['meks'].items():
-            jwk_json = base64.b64decode(jwk_encoded.encode('utf-8')).decode('utf-8')
-            self.meks[kid] = jwk.JWK.from_json(jwk_json)
+        if not isinstance(mek_config, dict):
+            raise osmo_errors.OSMOError(
+                f'MEK file {mek_file} must contain a mapping.')
+
+        current_mek_id = mek_config.get('currentMek')
+        if not isinstance(current_mek_id, str) or not current_mek_id:
+            raise osmo_errors.OSMOError(
+                f'MEK file {mek_file} must contain a non-empty currentMek.')
+
+        encoded_meks = mek_config.get('meks')
+        if not isinstance(encoded_meks, dict) or not encoded_meks:
+            raise osmo_errors.OSMOError(
+                f'MEK file {mek_file} must contain a non-empty meks mapping.')
+
+        parsed_meks = {}
+        for mek_id, jwk_encoded in encoded_meks.items():
+            if not isinstance(mek_id, str) or not mek_id:
+                raise osmo_errors.OSMOError(
+                    f'MEK file {mek_file} contains an invalid MEK identifier.')
+            if not isinstance(jwk_encoded, str) or not jwk_encoded:
+                raise osmo_errors.OSMOError(
+                    f'MEK file {mek_file} contains an invalid value for MEK {mek_id}.')
+            try:
+                jwk_json = base64.b64decode(
+                    jwk_encoded.encode('ascii'), validate=True).decode('utf-8')
+                parsed_mek = jwk.JWK.from_json(jwk_json)
+            except (ValueError, binascii.Error, UnicodeDecodeError, UnicodeEncodeError,
+                    jwk.InvalidJWKValue) as exc:
+                raise osmo_errors.OSMOError(
+                    f'MEK file {mek_file} contains an invalid JWK for MEK {mek_id}.') from exc
+            if parsed_mek.get('kid') != mek_id:
+                raise osmo_errors.OSMOError(
+                    f'MEK file {mek_file} JWK identifier does not match MEK {mek_id}.')
+            if parsed_mek.get('kty') != 'oct':
+                raise osmo_errors.OSMOError(
+                    f'MEK file {mek_file} MEK {mek_id} must be a symmetric key.')
+            expected_key_sizes = {
+                'A128GCMKW': 16,
+                'A192GCMKW': 24,
+                'A256GCMKW': 32,
+            }
+            expected_key_size = expected_key_sizes.get(self.alg)
+            encoded_key = parsed_mek.get('k')
+            if expected_key_size is not None and (
+                    not isinstance(encoded_key, str)
+                    or len(base64url_decode(encoded_key)) != expected_key_size):
+                raise osmo_errors.OSMOError(
+                    f'MEK file {mek_file} MEK {mek_id} has an invalid key size for {self.alg}.')
+            parsed_meks[mek_id] = parsed_mek
+
+        if current_mek_id not in parsed_meks:
+            raise osmo_errors.OSMOError(
+                f'MEK file {mek_file} currentMek {current_mek_id} is not present in meks.')
+
+        self.current_mek_id = current_mek_id
+        self.meks = parsed_meks
 
     def get_mek(self, kid: str = '') -> jwk.JWK:
         """Returns master key according to kid. Returns the current master key if kid is empty"""
@@ -185,7 +242,7 @@ class SecretManager:
             # Re-encrypt the secret
             current_uek, _ = self.get_uek(uid)
             new_jwe = jwe.JWE(
-                decrypted.value.encode('utf-8'),
+                decrypted.encode('utf-8'),
                 json_encode({'alg': self.alg, 'enc': self.enc, 'kid': current_uek.key_id}))
             new_jwe.add_recipient(current_uek)
             re_encrypted = new_jwe.serialize(True)

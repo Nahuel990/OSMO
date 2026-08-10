@@ -193,6 +193,9 @@ data:
 - name: object-storage-credentials
   secret:
     secretName: {{ . }}
+    items:
+    - key: {{ $.Values.secrets.objectStorage.keys.credentials }}
+      path: {{ $.Values.secrets.objectStorage.keys.credentials }}
 {{- end }}
 {{- end }}
 {{- end -}}
@@ -214,6 +217,38 @@ data:
     - key: {{ $.Values.secrets.masterEncryptionKey.keys.config }}
       path: mek.yaml
 {{- end }}
+{{- end -}}
+
+{{- define "osmo.v1.secret-rollout-annotations" -}}
+osmo.nvidia.com/postgresql-secret-rollout: {{ .Values.secrets.postgresql.rolloutNonce | quote }}
+osmo.nvidia.com/valkey-secret-rollout: {{ .Values.secrets.valkey.rolloutNonce | quote }}
+osmo.nvidia.com/object-storage-secret-rollout: {{ .Values.secrets.objectStorage.rolloutNonce | quote }}
+osmo.nvidia.com/mek-secret-rollout: {{ .Values.secrets.masterEncryptionKey.rolloutNonce | quote }}
+{{- end -}}
+
+{{- define "osmo.v1.mek-migration-name" -}}
+{{- printf "%s-mek-migration" (include "osmo.v1.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- define "osmo.v1.backend-api-token-secret-name" -}}
+{{- $hasExistingSecret := hasKey . "existingSecret" -}}
+{{- $hasManagedSecret := hasKey . "managedSecret" -}}
+{{- $hasLegacySecretName := hasKey . "secretName" -}}
+{{- $sourceCount := add (ternary 1 0 $hasExistingSecret) (ternary 1 0 $hasManagedSecret) (ternary 1 0 $hasLegacySecretName) -}}
+{{- if ne $sourceCount 1 -}}
+{{- fail (printf "backend API token credential %q must configure exactly one of existingSecret, managedSecret, or deprecated secretName" (.name | default "")) -}}
+{{- end -}}
+{{- if $hasExistingSecret -}}
+{{- required "backend API token existingSecret.name is required" .existingSecret.name -}}
+{{- else if $hasManagedSecret -}}
+{{- required "backend API token managedSecret.name is required" .managedSecret.name -}}
+{{- else -}}
+{{- required "backend API token secretName is required" .secretName -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "osmo.v1.backend-api-token-bootstrap-name" -}}
+{{- printf "%s-backend-token-bootstrap" (include "osmo.v1.fullname" .) | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
 {{- define "osmo.v1.external-ca-volume-mounts" -}}

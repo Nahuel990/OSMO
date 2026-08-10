@@ -1,0 +1,122 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+{{- $mek := .Values.secrets.masterEncryptionKey }}
+{{- if $mek.migration.enabled }}
+{{- $source := $mek.migration.sourceConfigMap }}
+{{- $migrationName := include "osmo.v1.mek-migration-name" . }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $migrationName }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-20"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded,hook-failed
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $migrationName }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-20"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded,hook-failed
+rules:
+- apiGroups: [""]
+  resources: ["configmaps"]
+  resourceNames: [{{ $source.name | quote }}]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["secrets"]
+  resourceNames: [{{ $mek.existingSecret | quote }}]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["secrets"]
+  verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $migrationName }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-20"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded,hook-failed
+subjects:
+- kind: ServiceAccount
+  name: {{ $migrationName }}
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $migrationName }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $migrationName }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app: {{ $migrationName }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $migrationName }}
+      {{- include "osmo.v1.imagePullSecrets" . | nindent 6 }}
+      containers:
+      - name: migrate-mek
+        image: {{ $mek.migration.image | quote }}
+        imagePullPolicy: {{ $mek.migration.imagePullPolicy }}
+        command: ["/bin/ash"]
+        args:
+        - -c
+        - |
+{{ .Files.Get "files/migrate-mek-configmap.sh" | nindent 10 }}
+        - migrate-mek-configmap
+        - --namespace
+        - {{ .Release.Namespace | quote }}
+        - --release-name
+        - {{ .Release.Name | quote }}
+        - --source-configmap
+        - {{ $source.name | quote }}
+        - --source-key
+        - {{ $source.key | quote }}
+        - --target-secret
+        - {{ $mek.existingSecret | quote }}
+        - --target-key
+        - {{ $mek.keys.config | quote }}
+        env:
+        - name: HOME
+          value: /tmp
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          runAsUser: 1001
+        volumeMounts:
+        - name: migration-tmp
+          mountPath: /tmp
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            cpu: 100m
+            memory: 128Mi
+      volumes:
+      - name: migration-tmp
+        emptyDir: {}
+{{- end }}

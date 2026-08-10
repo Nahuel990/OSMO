@@ -32,6 +32,7 @@ spec:
         {{- include "osmo.v1.pod-default-labels" (dict "root" . "component" .Values.services.worker) | nindent 8 }}
       annotations:
         {{- include "osmo.v1.extra-annotations" (dict "root" . "component" .Values.services.worker) | nindent 8 }}
+        {{- include "osmo.v1.secret-rollout-annotations" . | nindent 8 }}
     spec:
       topologySpreadConstraints:
       {{- range .Values.services.worker.pod.topologySpreadConstraints }}

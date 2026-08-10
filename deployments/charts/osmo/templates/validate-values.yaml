@@ -27,14 +27,28 @@
 {{- if not .Values.exposure.baseUrl -}}
 {{- fail "exposure.baseUrl is required for the control plane" -}}
 {{- end -}}
-{{- if or .Values.secrets.postgresql.generate .Values.secrets.valkey.generate .Values.secrets.objectStorage.generate .Values.secrets.masterEncryptionKey.generate .Values.secrets.defaultAdmin.generate -}}
+{{- if or .Values.secrets.postgresql.generate .Values.secrets.valkey.generate .Values.secrets.objectStorage.generate .Values.secrets.masterEncryptionKey.generate .Values.secrets.defaultAdmin.generate .Values.secrets.oauthClientSecret.generate .Values.secrets.oauthCookieSecret.generate -}}
 {{- fail "secrets: generated Secrets are not implemented; configure existingSecret" -}}
+{{- end -}}
+{{- if .Values.secrets.masterEncryptionKey.migration.enabled -}}
+{{- if not .Values.secrets.masterEncryptionKey.existingSecret -}}
+{{- fail "secrets.masterEncryptionKey.existingSecret is required when MEK migration is enabled" -}}
+{{- end -}}
+{{- if not .Values.secrets.masterEncryptionKey.migration.sourceConfigMap.name -}}
+{{- fail "secrets.masterEncryptionKey.migration.sourceConfigMap.name is required when MEK migration is enabled" -}}
+{{- end -}}
+{{- if not .Values.secrets.masterEncryptionKey.migration.sourceConfigMap.key -}}
+{{- fail "secrets.masterEncryptionKey.migration.sourceConfigMap.key is required when MEK migration is enabled" -}}
+{{- end -}}
 {{- end -}}
 {{- if hasKey .Values "controlPlane" -}}
 {{- fail "controlPlane is not a supported value; configure services and gateway directly" -}}
 {{- end -}}
 {{- if hasKey .Values "components" -}}
 {{- fail "components is not a supported value; configure services and gateway" -}}
+{{- end -}}
+{{- if or (hasKey .Values.gateway.oauth2Proxy "useKubernetesSecrets") (hasKey .Values.gateway.oauth2Proxy "secretName") (hasKey .Values.gateway.oauth2Proxy "clientSecretKey") (hasKey .Values.gateway.oauth2Proxy "cookieSecretKey") (hasKey .Values.gateway.oauth2Proxy "secretPaths") -}}
+{{- fail "gateway.oauth2Proxy legacy Secret values are not supported; configure secrets.oauthClientSecret and secrets.oauthCookieSecret" -}}
 {{- end -}}
 {{- if not .Values.externalDependencies.postgresql.host -}}
 {{- fail "externalDependencies.postgresql.host is required for the control plane" -}}
@@ -65,6 +79,12 @@
 {{- end -}}
 {{- if not .Values.secrets.masterEncryptionKey.existingSecret -}}
 {{- fail "secrets.masterEncryptionKey.existingSecret is required for the control plane" -}}
+{{- end -}}
+{{- if and .Values.gateway.oauth2Proxy.enabled (not .Values.secrets.oauthClientSecret.existingSecret) -}}
+{{- fail "secrets.oauthClientSecret.existingSecret is required when the OAuth2 proxy is enabled" -}}
+{{- end -}}
+{{- if and .Values.gateway.oauth2Proxy.enabled (not .Values.secrets.oauthCookieSecret.existingSecret) -}}
+{{- fail "secrets.oauthCookieSecret.existingSecret is required when the OAuth2 proxy is enabled" -}}
 {{- end -}}
 {{- if and .Values.externalDependencies.postgresql.tls.enabled (not .Values.externalDependencies.postgresql.tls.caExistingSecret) -}}
 {{- fail "externalDependencies.postgresql.tls.caExistingSecret is required when TLS is enabled" -}}

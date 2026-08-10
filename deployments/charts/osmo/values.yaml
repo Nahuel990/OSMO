@@ -130,34 +130,63 @@ secrets:
   postgresql:
     generate: false
     existingSecret: ''
+    rolloutNonce: ''
     keys:
       password: db-password
   # Password used for the external Valkey connection.
   valkey:
     generate: false
     existingSecret: ''
+    rolloutNonce: ''
     keys:
       password: redis-password
   # Storage SDK configuration file mounted for all three object-storage uses.
   objectStorage:
     generate: false
     existingSecret: ''
+    rolloutNonce: ''
     keys:
       credentials: object-storage.yaml
   # Master encryption key configuration mounted into OSMO services.
   masterEncryptionKey:
     generate: false
     existingSecret: ''
+    rolloutNonce: ''
     mountPath: /opt/osmo/config.yaml
     keys:
       config: mek.yaml
+    migration:
+      # Set enabled only for the upgrade that copies the legacy ConfigMap
+      # bytes into existingSecret. The ConfigMap is retained for rollback.
+      enabled: false
+      sourceConfigMap:
+        name: mek-config
+        key: mek.yaml
+      image: alpine/kubectl:1.33.4
+      imagePullPolicy: IfNotPresent
   # Optional password used to bootstrap the named administrator account.
   defaultAdmin:
     generate: false
     existingSecret: ''
+    rolloutNonce: ''
     username: admin
     keys:
       password: password
+  # OAuth client Secret consumed only when the OAuth2 proxy is enabled.
+  oauthClientSecret:
+    generate: false
+    existingSecret: ''
+    rolloutNonce: ''
+    keys:
+      value: client_secret
+  # OAuth cookie encryption Secret. This may be owned and rotated separately
+  # from the OAuth client Secret.
+  oauthCookieSecret:
+    generate: false
+    existingSecret: ''
+    rolloutNonce: ''
+    keys:
+      value: cookie_secret
 
 
 # Control-plane application services. Each service owns its image, scaling,
@@ -165,6 +194,24 @@ secrets:
 # commands, ports, Service names, and required connection arguments remain
 # chart-managed implementation details.
 services:
+  # Credentials used by backend operators to authenticate to the API. Existing
+  # Secrets are required for production. managedSecret is an explicitly
+  # development-only source generated inside Kubernetes without entering Helm
+  # values or release state.
+  backendApiTokens:
+    enabled: false
+    bootstrap:
+      image: alpine/kubectl:1.33.4
+      imagePullPolicy: IfNotPresent
+    rolloutNonce: ''
+    credentials: []
+    # - name: default
+    #   existingSecret:
+    #     name: osmo-backend-token-default
+    # - name: local-development
+    #   managedSecret:
+    #     name: osmo-backend-token-local
+
   # Optional Model Context Protocol endpoint exposed through the gateway.
   mcp:
     enabled: false
@@ -792,13 +839,6 @@ gateway:
     scope: openid email profile
     passAccessToken: false
     redisSessionStore: true
-    useKubernetesSecrets: false
-    secretName: oauth2-proxy-secrets
-    clientSecretKey: client_secret
-    cookieSecretKey: cookie_secret
-    secretPaths:
-      clientSecret: /etc/oauth2-proxy/client-secret
-      cookieSecret: /etc/oauth2-proxy/cookie-secret
     extraArgs: []
     redis:
       port: 6379
