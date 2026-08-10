@@ -216,13 +216,65 @@ data:
 {{- end }}
 {{- end -}}
 
+{{- define "osmo.v1.embedded-valkey-name" -}}
+{{- $name := default "valkey" (dig "nameOverride" "" .Values.valkey) -}}
+{{- $fullnameOverride := dig "fullnameOverride" "" .Values.valkey -}}
+{{- if $fullnameOverride -}}
+{{- $fullnameOverride | trunc 63 | trimSuffix "-" -}}
+{{- else if contains $name .Release.Name -}}
+{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "osmo.v1.generated-valkey-secret-name" -}}
+{{- printf "%s-valkey-credentials" .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- define "osmo.v1.valkey-host" -}}
+{{- if .Values.embeddedDependencies.valkey.enabled -}}
+{{- include "osmo.v1.embedded-valkey-name" . -}}
+{{- else -}}
+{{- .Values.externalDependencies.valkey.host -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "osmo.v1.valkey-port" -}}
+{{- if .Values.embeddedDependencies.valkey.enabled -}}
+{{- .Values.valkey.service.port -}}
+{{- else -}}
+{{- .Values.externalDependencies.valkey.port -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "osmo.v1.valkey-database" -}}
+{{- if .Values.embeddedDependencies.valkey.enabled -}}0{{- else -}}
+{{- .Values.externalDependencies.valkey.database -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "osmo.v1.valkey-tls-enabled" -}}
+{{- if .Values.embeddedDependencies.valkey.enabled -}}false{{- else -}}
+{{- .Values.externalDependencies.valkey.tls.enabled -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "osmo.v1.valkey-secret-name" -}}
+{{- if and .Values.embeddedDependencies.valkey.enabled .Values.secrets.valkey.generate -}}
+{{- include "osmo.v1.generated-valkey-secret-name" . -}}
+{{- else -}}
+{{- .Values.secrets.valkey.existingSecret -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "osmo.v1.external-ca-volume-mounts" -}}
 {{- if .Values.externalDependencies.postgresql.tls.enabled }}
 - name: postgresql-ca
   mountPath: /etc/osmo/ca/postgresql
   readOnly: true
 {{- end }}
-{{- if .Values.externalDependencies.valkey.tls.enabled }}
+{{- if eq (include "osmo.v1.valkey-tls-enabled" .) "true" }}
 - name: valkey-ca
   mountPath: /etc/osmo/ca/valkey
   readOnly: true
@@ -238,7 +290,7 @@ data:
     - key: {{ .Values.externalDependencies.postgresql.tls.caKey }}
       path: ca.crt
 {{- end }}
-{{- if .Values.externalDependencies.valkey.tls.enabled }}
+{{- if eq (include "osmo.v1.valkey-tls-enabled" .) "true" }}
 - name: valkey-ca
   secret:
     secretName: {{ .Values.externalDependencies.valkey.tls.caExistingSecret }}
@@ -256,7 +308,7 @@ data:
       name: {{ . }}
       key: {{ $.Values.secrets.postgresql.keys.password }}
 {{- end }}
-{{- with .Values.secrets.valkey.existingSecret }}
+{{- with (include "osmo.v1.valkey-secret-name" .) }}
 - name: OSMO_REDIS_PASSWORD
   valueFrom:
     secretKeyRef:
@@ -267,7 +319,7 @@ data:
 - name: PGSSLROOTCERT
   value: /etc/osmo/ca/postgresql/ca.crt
 {{- end }}
-{{- if .Values.externalDependencies.valkey.tls.enabled }}
+{{- if eq (include "osmo.v1.valkey-tls-enabled" .) "true" }}
 - name: SSL_CERT_FILE
   value: /etc/osmo/ca/valkey/ca-bundle.crt
 {{- end }}

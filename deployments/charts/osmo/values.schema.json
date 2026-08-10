@@ -25,6 +25,7 @@
         "kaiScheduler": { "$ref": "#/definitions/enabledBlock" }
       }
     },
+    "valkey": { "type": "object" },
     "nameOverride": { "type": "string" },
     "fullnameOverride": { "type": "string" },
     "image": { "$ref": "#/definitions/globalImage" },

@@ -67,12 +67,12 @@ spec:
         - --metrics_otel_enable
         - "true"
         - --redis_host
-        - {{ .Values.externalDependencies.valkey.host }}
+        - {{ include "osmo.v1.valkey-host" . }}
         - --redis_port
-        - {{ .Values.externalDependencies.valkey.port | quote }}
+        - {{ include "osmo.v1.valkey-port" . | quote }}
         - --redis_db_number
-        - {{ .Values.externalDependencies.valkey.database | quote }}
-        {{- if .Values.externalDependencies.valkey.tls.enabled }}
+        - {{ include "osmo.v1.valkey-database" . | quote }}
+        {{- if eq (include "osmo.v1.valkey-tls-enabled" .) "true" }}
         - --redis_tls_enable
         - "true"
         {{- end}}
@@ -108,7 +108,7 @@ spec:
         resources:
         {{- toYaml .Values.services.delayedJobMonitor.resources | nindent 10 }}
 
-        {{- if or .Values.secrets.masterEncryptionKey.existingSecret .Values.services.delayedJobMonitor.volumeMounts .Values.externalDependencies.postgresql.tls.enabled .Values.externalDependencies.valkey.tls.enabled }}
+        {{- if or .Values.secrets.masterEncryptionKey.existingSecret .Values.services.delayedJobMonitor.volumeMounts .Values.externalDependencies.postgresql.tls.enabled (eq (include "osmo.v1.valkey-tls-enabled" .) "true") }}
         volumeMounts:
         {{- end }}
         {{- if .Values.secrets.masterEncryptionKey.existingSecret}}

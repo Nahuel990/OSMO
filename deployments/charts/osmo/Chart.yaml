@@ -7,3 +7,8 @@ type: application
 version: 0.1.0
 appVersion: "6.3.1"
 kubeVersion: ">=1.30.0-0"
+dependencies:
+- name: valkey
+  version: 0.11.0
+  repository: https://valkey.io/valkey-helm/
+  condition: embeddedDependencies.valkey.enabled
