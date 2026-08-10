@@ -225,4 +225,3 @@ fi
 for secret_name in $secret_names; do
     ensure_secret "$secret_name"
 done
-

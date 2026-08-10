@@ -157,4 +157,3 @@ if [[ "$output" != *'Unable to create backend token Secret failed-token'* ]]; th
     echo 'Secret create failure did not identify the affected Secret' >&2
     exit 1
 fi
-
