@@ -64,9 +64,8 @@ postgresql:
   backups:
     enabled: false
 
-# Connection details for dependencies owned outside this release. These
-# endpoints are required by the control plane because embedded dependencies
-# are not implemented yet.
+# Connection details for dependencies owned outside this release. PostgreSQL
+# connection values are ignored when embedded PostgreSQL is enabled.
 externalDependencies:
   # PostgreSQL stores OSMO control-plane state. Set caExistingSecret when the
   # server certificate is signed by a private CA.
@@ -199,14 +198,16 @@ monitoring:
 
 # References to operator-owned Kubernetes Secrets. Inline credentials are not
 # accepted.
-# TODO: Implement retained chart-generated credentials for `generate: true`;
-# all `generate` switches must remain false for now.
 secrets:
-  # Password used with `externalDependencies.postgresql.username`.
+  # Embedded PostgreSQL generates a CNPG application Secret by default. For an
+  # existing embedded Secret, use the CNPG keys `username` and `password` and
+  # set postgresql.cluster.initdb.secret.name to the same Secret name. External
+  # PostgreSQL requires generate=false and uses keys.password.
   postgresql:
-    generate: false
+    generate: true
     existingSecret: ''
     keys:
+      username: username
       password: db-password
   # Password used for the external Valkey connection.
   valkey:

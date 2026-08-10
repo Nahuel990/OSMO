@@ -5,9 +5,7 @@ embeddedDependencies:
   postgresql:
     enabled: true
 
-exposure:
-  mode: external
-  baseUrl: http://osmo-gateway
+externalUrl: http://osmo-gateway
 
 externalDependencies:
   postgresql:
@@ -38,4 +36,4 @@ secrets:
 services:
   api:
     image:
-      name: service
+      repository: nvidia/osmo/service
