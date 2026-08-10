@@ -252,7 +252,7 @@ data:
 - name: configs
   mountPath: /etc/osmo/configs
   readOnly: true
-{{- with .Values.secrets.objectStorage.existingSecret }}
+{{- with (include "osmo.objectStorage.secretName" .) }}
 - name: object-storage-credentials
   mountPath: /etc/osmo/secrets/{{ . }}
   readOnly: true
@@ -265,7 +265,7 @@ data:
 - name: configs
   configMap:
     name: {{ include "osmo.api.fullname" . }}-config
-{{- with .Values.secrets.objectStorage.existingSecret }}
+{{- with (include "osmo.objectStorage.secretName" .) }}
 - name: object-storage-credentials
   secret:
     secretName: {{ . }}
@@ -347,4 +347,44 @@ data:
 - name: SSL_CERT_FILE
   value: /etc/osmo/ca/valkey/ca-bundle.crt
 {{- end }}
+{{- end -}}
+
+{{- define "osmo.seaweedfs.fullname" -}}
+{{- if contains "seaweedfs" .Release.Name -}}
+{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- printf "%s-seaweedfs" .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "osmo.objectStorage.secretName" -}}
+{{- if and .Values.embeddedDependencies.objectStorage.enabled .Values.secrets.objectStorage.generate -}}
+{{- printf "%s-s3-secret" (include "osmo.seaweedfs.fullname" .) -}}
+{{- else -}}
+{{- .Values.secrets.objectStorage.existingSecret -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "osmo.objectStorage.endpoint" -}}
+{{- if .Values.embeddedDependencies.objectStorage.enabled -}}
+{{- if .Values.seaweedfs.allInOne.enabled -}}
+{{- printf "http://%s-all-in-one:%v" (include "osmo.seaweedfs.fullname" .) (.Values.seaweedfs.allInOne.s3.port | default .Values.seaweedfs.s3.port) -}}
+{{- else -}}
+{{- printf "http://%s-s3:%v" (include "osmo.seaweedfs.fullname" .) .Values.seaweedfs.s3.port -}}
+{{- end -}}
+{{- else -}}
+{{- .Values.externalDependencies.objectStorage.endpoint -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "osmo.objectStorage.bucket" -}}
+{{- if .root.Values.embeddedDependencies.objectStorage.enabled -}}
+{{- $buckets := .root.Values.seaweedfs.s3.createBuckets -}}
+{{- if .root.Values.seaweedfs.allInOne.enabled -}}
+{{- $buckets = .root.Values.seaweedfs.allInOne.s3.createBuckets -}}
+{{- end -}}
+{{- (index $buckets .index).name -}}
+{{- else -}}
+{{- index .root.Values.externalDependencies.objectStorage.buckets .purpose -}}
+{{- end -}}
 {{- end -}}

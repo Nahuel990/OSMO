@@ -17,9 +17,13 @@
       "properties": {
         "postgresql": { "$ref": "#/definitions/enabledBlock" },
         "valkey": { "$ref": "#/definitions/enabledBlock" },
-        "objectStorage": { "$ref": "#/definitions/enabledBlock" },
+        "objectStorage": { "$ref": "#/definitions/embeddedObjectStorage" },
         "kaiScheduler": { "$ref": "#/definitions/enabledBlock" }
       }
+    },
+    "seaweedfs": {
+      "type": "object",
+      "description": "Values passed through to the pinned SeaweedFS dependency."
     },
     "nameOverride": { "type": "string" },
     "fullnameOverride": { "type": "string" },
@@ -101,6 +105,22 @@
       "type": "object",
       "properties": { "enabled": { "type": "boolean" } },
       "required": ["enabled"]
+    },
+    "embeddedObjectStorage": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "bootstrap": {
+          "type": "object",
+          "properties": {
+            "image": { "type": "string", "minLength": 1 },
+            "imagePullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] },
+            "resources": { "type": "object" }
+          },
+          "required": ["image", "imagePullPolicy"]
+        }
+      },
+      "required": ["enabled", "bootstrap"]
     },
     "stringMap": {
       "type": "object",

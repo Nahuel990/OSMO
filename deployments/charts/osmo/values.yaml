@@ -12,10 +12,9 @@ planes:
   compute:
     enabled: false
 
-# Select supporting systems managed by this Helm release.
-# TODO: Allow these switches as their dependency charts are added.
-# They must remain false for now; supply operator-managed services through
-# `externalDependencies` instead.
+# Select supporting systems managed by this Helm release. Object storage can
+# be supplied by the pinned SeaweedFS dependency; the other dependency
+# switches remain reserved until their charts are integrated.
 embeddedDependencies:
   postgresql:
     enabled: false
@@ -23,12 +22,99 @@ embeddedDependencies:
     enabled: false
   objectStorage:
     enabled: false
+    bootstrap:
+      image: alpine/kubectl:1.33.4
+      imagePullPolicy: IfNotPresent
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 100m
+          memory: 128Mi
   kaiScheduler:
     enabled: false
 
-# Connection details for dependencies owned outside this release. These
-# endpoints are required by the control plane because embedded dependencies
-# are not implemented yet.
+# Pinned SeaweedFS dependency defaults. These values intentionally select a
+# persistent, single-pod topology that also works on one-node clusters. It is
+# not highly available; use embedded-seaweedfs-ha-values.yaml as the starting
+# point for a failure-domain-aware production deployment.
+seaweedfs:
+  global:
+    seaweedfs:
+      createClusterRole: false
+      serviceAccountName: osmo-seaweedfs
+      automountServiceAccountToken: false
+      securityConfig:
+        jwtSigning:
+          volumeWrite: false
+          volumeRead: false
+          filerWrite: false
+          filerRead: false
+  master:
+    enabled: false
+  volume:
+    enabled: false
+  filer:
+    enabled: false
+  s3:
+    enabled: false
+    # Keep this false so the dependency does not render random credentials
+    # into Helm release state. allInOne.s3.enableAuth mounts the parent-owned
+    # release-scoped Secret instead.
+    enableAuth: false
+  allInOne:
+    enabled: true
+    affinity: ''
+    data:
+      type: persistentVolumeClaim
+      size: 10Gi
+      storageClass: null
+      accessModes:
+      - ReadWriteOnce
+      annotations:
+        helm.sh/resource-policy: keep
+    s3:
+      enabled: true
+      enableAuth: true
+      createBuckets:
+      - name: osmo-workflows
+      - name: osmo-logs
+      - name: osmo-apps
+      createBucketsHook:
+        resources:
+          requests:
+            cpu: 25m
+            memory: 64Mi
+          limits:
+            memory: 128Mi
+    podSecurityContext:
+      enabled: true
+      runAsNonRoot: true
+      runAsUser: 1000
+      runAsGroup: 1000
+      fsGroup: 1000
+      seccompProfile:
+        type: RuntimeDefault
+    containerSecurityContext:
+      enabled: true
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+        - ALL
+      runAsNonRoot: true
+      runAsUser: 1000
+      runAsGroup: 1000
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        memory: 2Gi
+
+# Connection details for dependencies owned outside this release. PostgreSQL
+# and Valkey are always external in this chart version. Object-storage values
+# are required only when embedded object storage is disabled.
 externalDependencies:
   # PostgreSQL stores OSMO control-plane state. Set caExistingSecret when the
   # server certificate is signed by a private CA.
@@ -159,10 +245,9 @@ monitoring:
     relabelings: []
     metricRelabelings: []
 
-# References to operator-owned Kubernetes Secrets. Inline credentials are not
-# accepted.
-# TODO: Implement retained chart-generated credentials for `generate: true`;
-# all `generate` switches must remain false for now.
+# References to Kubernetes Secrets. Inline credentials are not accepted.
+# Object-storage credentials default to safe in-cluster generation when
+# embedded object storage is enabled; the switch is inert for external S3.
 secrets:
   # Password used with `externalDependencies.postgresql.username`.
   postgresql:
@@ -178,7 +263,7 @@ secrets:
       password: redis-password
   # Storage SDK configuration file mounted for all three object-storage uses.
   objectStorage:
-    generate: false
+    generate: true
     existingSecret: ''
     keys:
       credentials: object-storage.yaml

@@ -18,7 +18,7 @@ fail() {
     exit 1
 }
 
-for required_command in awk grep helm tar; do
+for required_command in awk grep helm sha256sum tar; do
     command -v "$required_command" >/dev/null || \
         fail "required command not found: $required_command"
 done
@@ -272,9 +272,6 @@ require_no_deployment() {
 }
 
 require_clean_osmo_sources() {
-    require_not_contains "$CHARTS_ROOT/osmo/Chart.yaml" "dependencies:"
-    [[ ! -e "$CHARTS_ROOT/osmo/Chart.lock" ]] || fail "osmo must not have a dependency lock"
-    [[ ! -d "$CHARTS_ROOT/osmo/charts" ]] || fail "osmo must not contain packaged dependencies"
     [[ ! -e "$CHARTS_ROOT/osmo/templates/postgres.yaml" ]] || \
         fail "osmo must not contain an unimplemented embedded PostgreSQL template"
     [[ ! -e "$CHARTS_ROOT/osmo/templates/redis.yaml" ]] || \
@@ -320,13 +317,42 @@ EOF
     fi
 }
 
+require_seaweedfs_dependency_sources() {
+    local chart="$CHARTS_ROOT/osmo/Chart.yaml"
+    local lock="$CHARTS_ROOT/osmo/Chart.lock"
+    local archive="$CHARTS_ROOT/osmo/charts/seaweedfs-4.41.0.tgz"
+
+    require_contains "$chart" "dependencies:"
+    require_contains "$chart" "name: seaweedfs"
+    require_contains "$chart" 'version: "4.41.0"'
+    require_contains "$chart" "repository: https://seaweedfs.github.io/seaweedfs/helm"
+    require_contains "$chart" "condition: embeddedDependencies.objectStorage.enabled"
+    [[ -f "$lock" ]] || fail "expected pinned OSMO dependency lock at $lock"
+    require_contains "$lock" "name: seaweedfs"
+    require_contains "$lock" 'version: 4.41.0'
+    [[ -f "$archive" ]] || fail "expected vendored SeaweedFS chart at $archive"
+    local archive_digest
+    archive_digest=$(sha256sum "$archive" | awk '{print $1}')
+    [[ "$archive_digest" = \
+        "6e8a5f89696d87096e8ec06ee07a96c0fa72a64a34b56c9730a39e08c0986003" ]] || \
+        fail "unexpected patched SeaweedFS archive digest: $archive_digest"
+    tar -tzf "$archive" >"$TEST_DIRECTORY/seaweedfs-package.txt"
+    require_contains "$TEST_DIRECTORY/seaweedfs-package.txt" "seaweedfs/Chart.yaml"
+    tar -xOf "$archive" seaweedfs/templates/sftp/sftp-secret.yaml \
+        >"$TEST_DIRECTORY/seaweedfs-sftp-secret.yaml"
+    require_contains "$TEST_DIRECTORY/seaweedfs-sftp-secret.yaml" \
+        '(and .Values.allInOne.enabled .Values.allInOne.sftp.enabled)'
+    tar -xOf "$archive" seaweedfs/templates/shared/secret-seaweedfs-db.yaml \
+        >"$TEST_DIRECTORY/seaweedfs-db-secret.yaml"
+    require_contains "$TEST_DIRECTORY/seaweedfs-db-secret.yaml" \
+        '(not .Values.filer.secretExtraEnvironmentVars)'
+}
+
 test_control_umbrella() {
     local charts_copy="$TEST_DIRECTORY/charts"
     local rendered="$TEST_DIRECTORY/osmo.yaml"
     mkdir -p "$charts_copy"
     cp -R "$CHARTS_ROOT/osmo" "$charts_copy/osmo"
-    rm -rf "$charts_copy/osmo/charts"
-    rm -f "$charts_copy/osmo/Chart.lock"
 
     if ! helm lint "$charts_copy/osmo" >"$TEST_DIRECTORY/osmo-lint.out" 2>&1; then
         cat "$TEST_DIRECTORY/osmo-lint.out" >&2
@@ -397,6 +423,7 @@ test_control_umbrella() {
     require_no_deployment "$rendered" "postgres"
     require_no_deployment "$rendered" "redis"
     require_no_deployment "$rendered" "localstack-s3"
+    require_not_contains "$rendered" "app.kubernetes.io/name: seaweedfs"
     require_no_deployment "$rendered" "osmo-backend-listener"
     require_no_deployment "$rendered" "osmo-backend-worker"
     require_contains "$rendered" "external-postgresql"
@@ -787,6 +814,163 @@ EOF
         "app.kubernetes.io/component: api"
     require_contains "$TEST_DIRECTORY/osmo-api-role-binding.yaml" \
         "app.kubernetes.io/component: api"
+
+    helm_template embedded "$charts_copy/osmo" \
+        -f "$charts_copy/osmo/profiles/split-plane-control.yaml" \
+        -f "$CHARTS_ROOT/osmo/tests/control-external-values.yaml" \
+        --set embeddedDependencies.objectStorage.enabled=true \
+        --set-string externalDependencies.objectStorage.endpoint= \
+        --set-string externalDependencies.objectStorage.buckets.workflows= \
+        --set-string externalDependencies.objectStorage.buckets.logs= \
+        --set-string externalDependencies.objectStorage.buckets.apps= \
+        --set-string secrets.objectStorage.existingSecret= \
+        >"$TEST_DIRECTORY/osmo-embedded.yaml"
+    require_deployment "$TEST_DIRECTORY/osmo-embedded.yaml" \
+        "embedded-seaweedfs-all-in-one"
+    resource_document "$TEST_DIRECTORY/osmo-embedded.yaml" PersistentVolumeClaim \
+        embedded-seaweedfs-all-in-one-data \
+        >"$TEST_DIRECTORY/osmo-embedded-pvc.yaml"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-pvc.yaml" "storage: 10Gi"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-pvc.yaml" \
+        "helm.sh/resource-policy: keep"
+    require_contains "$TEST_DIRECTORY/osmo-embedded.yaml" \
+        "s3.bucket.create --name osmo-workflows"
+    require_contains "$TEST_DIRECTORY/osmo-embedded.yaml" \
+        "s3.bucket.create --name osmo-logs"
+    require_contains "$TEST_DIRECTORY/osmo-embedded.yaml" \
+        "s3.bucket.create --name osmo-apps"
+    resource_document "$TEST_DIRECTORY/osmo-embedded.yaml" Job \
+        embedded-osmo-object-storage-bootstrap \
+        >"$TEST_DIRECTORY/osmo-object-storage-bootstrap.yaml"
+    require_contains "$TEST_DIRECTORY/osmo-object-storage-bootstrap.yaml" \
+        "helm.sh/hook: pre-install,pre-upgrade"
+    require_contains "$TEST_DIRECTORY/osmo-object-storage-bootstrap.yaml" \
+        'image: "alpine/kubectl:1.33.4"'
+    require_contains "$TEST_DIRECTORY/osmo-object-storage-bootstrap.yaml" \
+        "embedded-seaweedfs-s3-secret"
+    resource_document "$TEST_DIRECTORY/osmo-embedded.yaml" Role \
+        embedded-osmo-object-storage-bootstrap \
+        >"$TEST_DIRECTORY/osmo-object-storage-bootstrap-role.yaml"
+    require_contains "$TEST_DIRECTORY/osmo-object-storage-bootstrap-role.yaml" \
+        "resourceNames:"
+    require_contains "$TEST_DIRECTORY/osmo-object-storage-bootstrap-role.yaml" \
+        'verbs: ["get"]'
+    require_not_contains "$TEST_DIRECTORY/osmo-embedded.yaml" "kind: Secret"
+    require_not_contains "$TEST_DIRECTORY/osmo-embedded.yaml" "stringData:"
+    resource_document "$TEST_DIRECTORY/osmo-embedded.yaml" ConfigMap \
+        embedded-osmo-api-config \
+        >"$TEST_DIRECTORY/osmo-embedded-config.yaml"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-config.yaml" \
+        "override_url: http://embedded-seaweedfs-all-in-one:8333"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-config.yaml" \
+        "endpoint: s3://osmo-workflows/workflows"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-config.yaml" \
+        "endpoint: s3://osmo-logs/logs"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-config.yaml" \
+        "endpoint: s3://osmo-apps/apps"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-config.yaml" \
+        "secretName: embedded-seaweedfs-s3-secret"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-config.yaml" \
+        "region: us-east-1"
+    resource_document "$TEST_DIRECTORY/osmo-embedded.yaml" Deployment \
+        embedded-osmo-api >"$TEST_DIRECTORY/osmo-embedded-api.yaml"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-api.yaml" \
+        "mountPath: /etc/osmo/secrets/embedded-seaweedfs-s3-secret"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-api.yaml" \
+        "secretName: embedded-seaweedfs-s3-secret"
+
+    if helm_template embedded-existing-mismatch "$charts_copy/osmo" \
+        -f "$charts_copy/osmo/profiles/split-plane-control.yaml" \
+        -f "$CHARTS_ROOT/osmo/tests/control-external-values.yaml" \
+        --set embeddedDependencies.objectStorage.enabled=true \
+        --set secrets.objectStorage.generate=false \
+        --set secrets.objectStorage.existingSecret=embedded-object-storage-existing \
+        >"$TEST_DIRECTORY/embedded-existing-mismatch.out" 2>&1; then
+        fail "expected mismatched embedded existing Secret references to fail"
+    fi
+    require_contains "$TEST_DIRECTORY/embedded-existing-mismatch.out" \
+        "seaweedfs.allInOne.s3.existingConfigSecret must match secrets.objectStorage.existingSecret"
+
+    helm_template embedded-existing "$charts_copy/osmo" \
+        -f "$charts_copy/osmo/profiles/split-plane-control.yaml" \
+        -f "$CHARTS_ROOT/osmo/tests/control-external-values.yaml" \
+        --set embeddedDependencies.objectStorage.enabled=true \
+        --set secrets.objectStorage.generate=false \
+        --set secrets.objectStorage.existingSecret=embedded-object-storage-existing \
+        --set seaweedfs.allInOne.s3.existingConfigSecret=embedded-object-storage-existing \
+        >"$TEST_DIRECTORY/osmo-embedded-existing.yaml"
+    require_not_contains "$TEST_DIRECTORY/osmo-embedded-existing.yaml" \
+        "object-storage-bootstrap"
+    require_not_contains "$TEST_DIRECTORY/osmo-embedded-existing.yaml" \
+        "kind: Secret"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-existing.yaml" \
+        "secretName: embedded-object-storage-existing"
+
+    if helm_template embedded-conflicting-credentials "$charts_copy/osmo" \
+        -f "$charts_copy/osmo/profiles/split-plane-control.yaml" \
+        -f "$CHARTS_ROOT/osmo/tests/control-external-values.yaml" \
+        --set embeddedDependencies.objectStorage.enabled=true \
+        --set secrets.objectStorage.existingSecret=embedded-object-storage-existing \
+        >"$TEST_DIRECTORY/embedded-conflicting-credentials.out" 2>&1; then
+        fail "expected conflicting embedded credential sources to fail"
+    fi
+    require_contains "$TEST_DIRECTORY/embedded-conflicting-credentials.out" \
+        "generate and existingSecret are mutually exclusive"
+
+    local embedded_ha_values="$CHARTS_ROOT/osmo/embedded-seaweedfs-ha-values.yaml"
+    [[ -f "$embedded_ha_values" ]] || \
+        fail "expected distributed embedded storage values at $embedded_ha_values"
+    helm_template ha "$charts_copy/osmo" \
+        -f "$charts_copy/osmo/profiles/split-plane-control.yaml" \
+        -f "$CHARTS_ROOT/osmo/tests/control-external-values.yaml" \
+        -f "$embedded_ha_values" \
+        >"$TEST_DIRECTORY/osmo-embedded-ha.yaml"
+    require_no_deployment "$TEST_DIRECTORY/osmo-embedded-ha.yaml" \
+        "ha-seaweedfs-all-in-one"
+    resource_document "$TEST_DIRECTORY/osmo-embedded-ha.yaml" StatefulSet \
+        ha-seaweedfs-master >"$TEST_DIRECTORY/osmo-embedded-ha-master.yaml"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-ha-master.yaml" "replicas: 3"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-ha-master.yaml" \
+        "volumeClaimTemplates:"
+    resource_document "$TEST_DIRECTORY/osmo-embedded-ha.yaml" StatefulSet \
+        ha-seaweedfs-volume >"$TEST_DIRECTORY/osmo-embedded-ha-volume.yaml"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-ha-volume.yaml" "replicas: 3"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-ha-volume.yaml" \
+        "volumeClaimTemplates:"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-ha-volume.yaml" \
+        "requiredDuringSchedulingIgnoredDuringExecution:"
+    resource_document "$TEST_DIRECTORY/osmo-embedded-ha.yaml" StatefulSet \
+        ha-seaweedfs-filer >"$TEST_DIRECTORY/osmo-embedded-ha-filer.yaml"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-ha-filer.yaml" "replicas: 2"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-ha-filer.yaml" \
+        'value: "true"'
+    require_contains "$TEST_DIRECTORY/osmo-embedded-ha-filer.yaml" \
+        "name: WEED_POSTGRES_PASSWORD"
+    resource_document "$TEST_DIRECTORY/osmo-embedded-ha.yaml" Deployment \
+        ha-seaweedfs-s3 >"$TEST_DIRECTORY/osmo-embedded-ha-s3.yaml"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-ha-s3.yaml" "replicas: 2"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-ha-s3.yaml" \
+        "secretName: osmo-seaweedfs-s3"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-ha.yaml" \
+        "-defaultReplication=001"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-ha.yaml" \
+        "s3.bucket.create --name osmo-workflows"
+    require_contains "$TEST_DIRECTORY/osmo-embedded-ha.yaml" \
+        "override_url: http://ha-seaweedfs-s3:8333"
+    require_not_contains "$TEST_DIRECTORY/osmo-embedded-ha.yaml" "kind: Secret"
+
+    if helm_template unsafe-generated-ha "$charts_copy/osmo" \
+        -f "$charts_copy/osmo/profiles/split-plane-control.yaml" \
+        -f "$CHARTS_ROOT/osmo/tests/control-external-values.yaml" \
+        -f "$embedded_ha_values" \
+        --set secrets.objectStorage.generate=true \
+        --set-string secrets.objectStorage.existingSecret= \
+        --set-string seaweedfs.s3.existingConfigSecret= \
+        >"$TEST_DIRECTORY/unsafe-generated-ha.out" 2>&1; then
+        fail "expected generated credentials with distributed SeaweedFS to fail"
+    fi
+    require_contains "$TEST_DIRECTORY/unsafe-generated-ha.out" \
+        "generated credentials are supported only with seaweedfs.allInOne.enabled"
 
     resource_document "$rendered" Deployment osmo-agent \
         >"$TEST_DIRECTORY/osmo-agent.yaml"
@@ -1487,6 +1671,8 @@ case "$MODE" in
     osmo|all)
         test_yaml_helpers
         require_clean_osmo_sources
+        require_seaweedfs_dependency_sources
+        bash "$CHARTS_ROOT/osmo/tests/test_object_storage_bootstrap.sh"
         test_control_umbrella
         ;;
     *)

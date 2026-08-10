@@ -9,6 +9,10 @@ MODULE.bazel.lock
 *.tgz
 **/Chart.lock
 
+# The unified chart vendors its production dependency for reproducible installs.
+!deployments/charts/osmo/Chart.lock
+!deployments/charts/osmo/charts/seaweedfs-4.41.0.tgz
+
 # Ignore Intelij config files
 .idea
 

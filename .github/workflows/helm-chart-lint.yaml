@@ -102,7 +102,13 @@ jobs:
           CHART: ${{ matrix.chart }}
         run: |
           echo "Building dependencies for: $CHART"
-          helm dependency build "deployments/charts/$CHART" || true
+          if [ "$CHART" = "osmo" ]; then
+            # OSMO intentionally commits a narrowly patched dependency archive;
+            # the chart test validates its version, contents, and patch.
+            helm dependency list deployments/charts/osmo
+          else
+            helm dependency build "deployments/charts/$CHART"
+          fi
           # Show what was fetched
           if [ -d "deployments/charts/$CHART/charts" ]; then
             echo "Dependencies fetched:"
