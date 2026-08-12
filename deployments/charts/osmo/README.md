@@ -104,8 +104,9 @@ may reference a separate Secret. The defaults expect these keys:
 
 Each logical credential has its own Secret name and key, so operators can
 co-locate credentials or manage and rotate them independently. The chart only
-reads operator-owned Secrets; the one exception is the explicitly enabled,
-one-time MEK migration described below. It never renders credential values.
+reads operator-owned Secrets in `existingSecret` mode. The only chart-created
+credentials are an explicitly enabled development backend token and the target
+of the one-time MEK migration described below. Neither path renders credential values.
 Set the matching `rolloutNonce` to a new non-secret value after an external
 Secret is rotated so the consuming pods restart and read the new value.
 
@@ -118,9 +119,20 @@ through `SSL_CERT_FILE`. The default Valkey key is `ca-bundle.crt`.
 ## Migrating a legacy MEK ConfigMap
 
 The MEK is identity-critical: replacing it without retaining the old key makes
-existing encrypted values unreadable. Before upgrading, back up the legacy
-ConfigMap and database, then configure the target Secret and enable migration
-for one upgrade:
+existing encrypted values unreadable. Before upgrading, save the legacy MEK in
+a restricted directory and take a database backup:
+
+```bash
+backup_directory=$(mktemp -d)
+chmod 700 "$backup_directory"
+kubectl --namespace osmo get configmap mek-config \
+  -o 'jsonpath={.data.mek\.yaml}' > "$backup_directory/mek.yaml"
+chmod 600 "$backup_directory/mek.yaml"
+pg_dump --format=custom --file="$backup_directory/osmo.pgdump" osmo
+```
+
+Protect both files as production secrets. Then configure the target Secret and
+enable migration for one upgrade:
 
 ```yaml
 secrets:
@@ -136,10 +148,22 @@ secrets:
 The pre-upgrade hook copies the ConfigMap value byte-for-byte into the target
 Secret. It refuses to overwrite a different target, never generates a
 replacement MEK, and retains the ConfigMap for rollback. Verify the rollout
-and decrypt existing credentials before disabling `migration.enabled`. Keep
-the ConfigMap backup through the rollback window. MEK rotation is a separate
-operation: add the new key, retain every key still referenced by encrypted
-data, update `currentMek`, and change `rolloutNonce` to restart consumers.
+and run a representative workflow that consumes an existing database-backed
+credential before disabling `migration.enabled`. Keep both backups through the
+rollback window. If both source and target are lost, restore and retry without
+generating a new MEK:
+
+```bash
+kubectl --namespace osmo create configmap mek-config \
+  --from-file=mek.yaml="$backup_directory/mek.yaml" \
+  --dry-run=client -o yaml | kubectl apply -f -
+helm upgrade osmo ./deployments/charts/osmo --namespace osmo \
+  --reuse-values --set secrets.masterEncryptionKey.migration.enabled=true
+```
+
+Restore the matching database backup first if the database also changed or was
+lost. MEK rotation is separate: add the new key, retain every key still
+referenced by encrypted data, update `currentMek`, and change `rolloutNonce`.
 
 ## Backend API tokens
 

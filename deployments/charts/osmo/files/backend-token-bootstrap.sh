@@ -137,7 +137,7 @@ create_secret() {
                 "app.kubernetes.io/instance=$release_name" \
                 -o yaml \
             | kubectl annotate --local -f - \
-                osmo.nvidia.com/credential-source=service-chart-bootstrap \
+                osmo.nvidia.com/credential-source=osmo-chart-bootstrap \
                 -o yaml \
             | kubectl create -f - >/dev/null; then
         printf 'INFO Created backend token Secret %s\n' "$secret_name"

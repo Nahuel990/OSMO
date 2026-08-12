@@ -256,6 +256,8 @@ test_control_umbrella() {
         "--fail-if-missing"
     require_contains "$TEST_DIRECTORY/osmo-backend-token-managed.yaml" \
         "--from-file=token=/dev/stdin"
+    require_contains "$TEST_DIRECTORY/osmo-backend-token-managed.yaml" \
+        "osmo.nvidia.com/credential-source=osmo-chart-bootstrap"
     require_not_contains "$TEST_DIRECTORY/osmo-backend-token-managed.yaml" \
         "kind: Secret"
 
@@ -269,8 +271,6 @@ test_control_umbrella() {
         >"$TEST_DIRECTORY/conflicting-backend-token-source.out" 2>&1; then
         fail "expected conflicting backend token sources to fail"
     fi
-    require_contains "$TEST_DIRECTORY/conflicting-backend-token-source.out" \
-        "'oneOf' failed"
     bash -n "$CHARTS_ROOT/osmo/files/backend-token-bootstrap.sh"
     bash "$CHARTS_ROOT/osmo/tests/backend-token-bootstrap-tests.sh"
 

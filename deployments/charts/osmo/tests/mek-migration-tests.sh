@@ -88,6 +88,8 @@ run_migration() {
 mek_value='currentMek: "key1"
 meks: {key1: eyJrIjoiZXhhbXBsZSIsImtpZCI6ImtleTEiLCJrdHkiOiJvY3QifQ==}'
 printf '%s\n' "$mek_value" > "$FAKE_STATE_DIRECTORY/configmap-mek-config"
+cp "$FAKE_STATE_DIRECTORY/configmap-mek-config" \
+    "$TEST_DIRECTORY/mek-config.backup"
 
 output=$(run_migration)
 cmp "$FAKE_STATE_DIRECTORY/configmap-mek-config" \
@@ -137,6 +139,17 @@ if [[ "$output" != *'Neither legacy MEK ConfigMap'* ]]; then
     exit 1
 fi
 
+cp "$TEST_DIRECTORY/mek-config.backup" \
+    "$FAKE_STATE_DIRECTORY/configmap-mek-config"
+output=$(run_migration)
+cmp "$TEST_DIRECTORY/mek-config.backup" \
+    "$FAKE_STATE_DIRECTORY/secret-osmo-mek"
+if [[ "$output" != *'source retained for rollback'* ]]; then
+    echo 'Restored MEK backup could not be migrated again' >&2
+    exit 1
+fi
+
+rm "$FAKE_STATE_DIRECTORY/secret-osmo-mek"
 : > "$FAKE_STATE_DIRECTORY/configmap-mek-config"
 if output=$(run_migration 2>&1); then
     echo 'Migration accepted an empty MEK value' >&2
