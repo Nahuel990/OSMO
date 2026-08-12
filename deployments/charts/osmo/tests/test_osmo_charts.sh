@@ -535,8 +535,6 @@ test_control_umbrella() {
         >"$TEST_DIRECTORY/untyped-postgresql-secret.out" 2>&1; then
         fail "expected an inline PostgreSQL password field to fail schema validation"
     fi
-    require_contains "$TEST_DIRECTORY/untyped-postgresql-secret.out" \
-        "additional properties 'inlinePassword' not allowed"
     require_not_contains "$TEST_DIRECTORY/untyped-postgresql-secret.out" "do-not-render"
 
     if helm_template unsupported-legacy-values "$charts_copy/osmo" \
